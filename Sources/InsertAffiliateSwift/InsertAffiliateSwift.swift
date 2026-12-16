@@ -987,6 +987,8 @@ public struct InsertAffiliateSwift {
     /// Handle universal links from custom domains (e.g. https://share.getavo.co/companyId/shortCode)
     /// Since iOS only delivers universal links for domains in the app's Associated Domains entitlement,
     /// we trust that the URL is valid and just extract the short code from the path.
+    /// Returns true only when the first path segment is this app's company code, so the app's own
+    /// https links (which may also have two or more path segments) are left for the app to route.
     private static func handleCustomDomainUniversalLink(_ url: URL) -> Bool {
         let pathComponents = url.pathComponents.filter { $0 != "/" }
 
@@ -998,19 +1000,15 @@ public struct InsertAffiliateSwift {
         let urlCompanyCode = pathComponents[0]
         let shortCode = pathComponents[1]
 
-        // Validate company code matches the initialized one
-        Task {
-            if let initializedCompanyCode = await state.getCompanyCode() {
-                if urlCompanyCode.lowercased() != initializedCompanyCode.lowercased() {
-                    print("[Insert Affiliate] Custom domain universal link company code (\(urlCompanyCode)) doesn't match initialized company code (\(initializedCompanyCode)), ignoring")
-                    return
-                }
-
-                print("[Insert Affiliate] Custom domain universal link detected - Short code: \(shortCode)")
-                processAffiliateAttribution(shortCode: shortCode, companyCode: initializedCompanyCode, source: .universalLink)
-            }
+        // Checked synchronously (the actor's copy is async) so the return value is accurate
+        guard let initializedCompanyCode = syncCompanyCode, !initializedCompanyCode.isEmpty,
+              urlCompanyCode.lowercased() == initializedCompanyCode.lowercased() else {
+            print("[Insert Affiliate] Custom domain universal link doesn't start with this app's company code, not handling: \(url.absoluteString)")
+            return false
         }
 
+        print("[Insert Affiliate] Custom domain universal link detected - Short code: \(shortCode)")
+        processAffiliateAttribution(shortCode: shortCode, companyCode: initializedCompanyCode, source: .universalLink)
         return true
     }
 
@@ -1020,6 +1018,13 @@ public struct InsertAffiliateSwift {
 
         // Ensure the short code is uppercase
         let uppercasedShortCode = shortCode.uppercased()
+
+        // Storing the same identifier is a no-op, so skip the call (it counts as a click)
+        let alreadyStored = "\(uppercasedShortCode)-\(returnShortUniqueDeviceID())".uppercased()
+        if UserDefaults.standard.string(forKey: "insertAffiliateIdentifier")?.uppercased() == alreadyStored {
+            print("[Insert Affiliate] Short code '\(uppercasedShortCode)' is already stored, skipping lookup")
+            return
+        }
 
         // Fetch additional affiliate data
         fetchDeepLinkData(shortCode: uppercasedShortCode, companyCode: companyCode, source: source)
@@ -1099,10 +1104,19 @@ public struct InsertAffiliateSwift {
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            
+
+            // When the server can't confirm or reject the code (network failure, server error, unreadable
+            // response), keep the code from the link rather than lose the attribution. Only an explicit
+            // "not found" from the server (404, or an error in the body) discards it.
+            let storeUnverified: @Sendable (String) -> Void = { reason in
+                print("[Insert Affiliate] \(reason). Storing short code '\(shortCode)' from the link without server confirmation.")
+                storeInsertAffiliateIdentifier(referringLink: shortCode, source: source)
+            }
+
             let task = URLSession.shared.dataTask(with: request) { data, response, error in
                 if let error = error {
                     print("[Insert Affiliate] Error fetching deep link data: \(error.localizedDescription)")
+                    storeUnverified("Could not reach the server")
                     return
                 }
                 
@@ -1122,15 +1136,20 @@ public struct InsertAffiliateSwift {
                             print("[Insert Affiliate] Deep link not found. The short code '\(shortCode)' may not exist for company '\(companyCode)'. Please check your Insert Affiliate dashboard.")
                         case 401, 403:
                             print("[Insert Affiliate] Authentication error. Please verify your company code.")
+                            storeUnverified("The server could not verify the request")
+                        case 429:
+                            print("[Insert Affiliate] Rate limited. The short code '\(shortCode)' was not stored.")
                         default:
                             print("[Insert Affiliate] Server error. Please try again later.")
+                            storeUnverified("The server returned an error")
                         }
                         return
                     }
                 }
-                
+
                 guard let data = data else {
                     print("[Insert Affiliate] No data received from deep link API")
+                    storeUnverified("The server returned no data")
                     return
                 }
                 
@@ -1170,13 +1189,16 @@ public struct InsertAffiliateSwift {
                                     print("[Insert Affiliate] DeepLink data: \(deepLink)")
                                 }
                             }
+                            storeUnverified("The server response did not include a user code")
                         }
                     } else {
                         print("[Insert Affiliate] Response is not a valid JSON object")
+                        storeUnverified("The server response was not valid")
                     }
                 } catch {
                     print("[Insert Affiliate] Failed to parse deep link data: \(error.localizedDescription)")
                     print("[Insert Affiliate] Data length: \(data.count) bytes")
+                    storeUnverified("The server response could not be parsed")
                 }
             }
             
