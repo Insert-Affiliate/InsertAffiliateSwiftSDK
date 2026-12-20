@@ -139,7 +139,8 @@ InsertAffiliateSwift.initialize(
     insertLinksEnabled: true,                  // Enable Insert Links
     insertLinksClipboardEnabled: true,         // Enable clipboard access (triggers permission prompt)
     affiliateAttributionActiveTime: 604800,    // Optional: 7 days attribution timeout (default: no timeout)
-    preventAffiliateTransfer: true             // Optional: Protect original affiliate from being overwritten
+    preventAffiliateTransfer: true,            // Optional: Protect original affiliate from being overwritten
+    insertLinksClipboardOnly: false            // Optional: Match by clipboard only, with no device details sent
 )
 ```
 
@@ -154,6 +155,11 @@ InsertAffiliateSwift.initialize(
   - **Recommendation**: Strongly recommended for maximum attribution accuracy, though users will see the clipboard permission prompt
 - `affiliateAttributionActiveTime`: How long affiliate attribution lasts in seconds (0 = never expires)
 - `preventAffiliateTransfer`: When `true`, protects the original affiliate from being overwritten by subsequent affiliate links. [Learn more](https://docs.insertaffiliate.com/prevent-affiliate-transfer)
+- `insertLinksClipboardOnly`: When `true`, installs from Insert Links on iOS are matched only by the ID copied to the clipboard (default: `false`)
+  - The SDK doesn't collect or send device details. It sends the clipboard ID, or nothing if there isn't one
+  - It turns on clipboard access by itself, so iOS shows the same paste prompt
+  - If the ID isn't on the clipboard, for example because the user declines the paste, the install can't be matched from the link
+  - To stop your links collecting visitor details too, turn on **Match installs by the clipboard ID only** in your [dashboard settings](https://app.insertaffiliate.com/settings) once this version of your app is live
 
 </details>
 

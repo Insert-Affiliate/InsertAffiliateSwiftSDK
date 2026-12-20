@@ -269,8 +269,11 @@ public struct InsertAffiliateSwift {
         insertLinksEnabled: Bool = false,
         insertLinksClipboardEnabled: Bool = false,
         affiliateAttributionActiveTime: TimeInterval? = nil,
-        preventAffiliateTransfer: Bool = false
+        preventAffiliateTransfer: Bool = false,
+        insertLinksClipboardOnly: Bool = false
     ) {
+        let insertLinksClipboardEnabled = insertLinksClipboardEnabled || insertLinksClipboardOnly
+
         guard #available(iOS 13.0, *) else {
             print("[Insert Affiliate] This SDK requires iOS 13.0 or newer.")
             return
@@ -301,8 +304,12 @@ public struct InsertAffiliateSwift {
 
                 // Collect system info only on first launch after install (for deferred deep link matching)
                 if insertLinksEnabled && !UserDefaults.standard.bool(forKey: systemInfoSentKey) {
-                    let systemInfo = await getEnhancedSystemInfo()
-                    await sendSystemInfoToBackend(systemInfo)
+                    if insertLinksClipboardOnly {
+                        await sendClipboardIDToBackend(getClipboardUUID())
+                    } else {
+                        let systemInfo = await getEnhancedSystemInfo()
+                        await sendSystemInfoToBackend(systemInfo)
+                    }
                 }
 
             } catch {
@@ -1725,6 +1732,16 @@ public struct InsertAffiliateSwift {
         return systemInfo
     }
     
+    /// Sends the clipboard ID with no device details, and nothing at all when there isn't one
+    internal static func sendClipboardIDToBackend(_ clipboardID: String?) async {
+        guard let clipboardID = clipboardID else {
+            // Marked as done so the paste prompt doesn't come back on every launch
+            UserDefaults.standard.set(true, forKey: systemInfoSentKey)
+            return
+        }
+        await sendSystemInfoToBackend(["clipboardID": clipboardID])
+    }
+
     /// Sends enhanced system info to the backend API for deep link event tracking
     internal static func sendSystemInfoToBackend(_ systemInfo: [String: Any]) async {
         let verboseLogging = await state.getVerboseLogging()
